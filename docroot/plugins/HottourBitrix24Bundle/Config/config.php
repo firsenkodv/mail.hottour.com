@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 return [
     'name'        => 'Битрикс24 (CRM_HOST_TODO)',
-    'description' => 'Контакты и лиды Битрикс24 → Mautic; отправка email-рассылок Маркетинга Битрикс24 через очередь Mautic; отписки и ошибки адресов → стоп-лист Битрикс24.',
-    'version'     => '1.5.0',
+    'description' => 'Физлица САМО-турагент → Mautic (hottour:samo:sync). Контакты и лиды Битрикс24 → Mautic; отправка email-рассылок Маркетинга Битрикс24 через очередь Mautic; отписки и ошибки адресов → стоп-лист Битрикс24.',
+    'version'     => '1.6.0',
     'author'      => 'hottour.com',
     'menu'        => [
         'main' => [
@@ -61,5 +61,9 @@ return [
         // окно отправки при действующем лимите, часы по Алматы [с, до)
         'hottour_send_window'    => [9, 21],
         'hottour_max_per_minute' => 30,
+        // САМО-турагент → Mautic (hottour:samo:sync, ТЗ §6.0): домены, которые не загружаются
+        // (свои адреса, правило данных САМО), и фильтр pmail=@ в запросе списка физлиц
+        'hottour_samo_skip_domains' => ['hottour.com'],
+        'hottour_samo_mail_filter'  => true,
     ],
 ];
