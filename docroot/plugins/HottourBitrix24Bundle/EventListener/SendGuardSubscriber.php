@@ -8,6 +8,7 @@ use Mautic\LeadBundle\Entity\DoNotContact as DNC;
 use Mautic\LeadBundle\Model\DoNotContact;
 use Mautic\LeadBundle\Model\LeadModel;
 use MauticPlugin\HottourBitrix24Bundle\Service\BitrixBridge;
+use MauticPlugin\HottourBitrix24Bundle\Service\WarmupBudget;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\Mailer\Event\MessageEvent;
@@ -16,12 +17,13 @@ use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
 
 /**
- * Повторная проверка запрета В МОМЕНТ ОТПРАВКИ письма рассылки Битрикса.
+ * Повторная проверка запрета В МОМЕНТ ОТПРАВКИ письма рассылки.
  *
- * Мост ставит письмо в очередь Mautic, проверив запрет только тогда. Пока письмо ждёт
- * (очередь, повторы), человек может отписаться или его адрес окажется несуществующим —
- * тогда письмо не отправляется (MessageEvent::reject). Касается только «сырых» писем
- * моста (RawMessage, не Email) — свои письма Mautic проверяет сам.
+ * Мост Битрикса и рассылки Mautic ставят письмо в очередь, проверив запрет только тогда.
+ * Пока письмо ждёт (очередь, лимит прогрева, повторы), человек может отписаться, адрес
+ * может оказаться несуществующим или ящик переполненным — тогда письмо не отправляется
+ * (MessageEvent::reject). Касается писем рассылок (WarmupBudget::isBulk): «сырых» писем
+ * моста и писем Mautic по сегментам/кампаниям; служебные письма Mautic не трогаются.
  */
 final class SendGuardSubscriber implements EventSubscriberInterface
 {
@@ -40,10 +42,13 @@ final class SendGuardSubscriber implements EventSubscriberInterface
 
     public function onMessage(MessageEvent $event): void
     {
-        if ($event->getMessage() instanceof Email) {
+        if (!WarmupBudget::isBulk($event->getMessage())) {
             return;
         }
         if ($event->isQueued()) {
+            if ($event->getMessage() instanceof Email) {
+                return; // план Mail.ru — только для писем моста
+            }
             // лимит Mail.ru: письмо ждёт в очереди своего места в плане (BitrixBridge::mailruSlot)
             if (BitrixBridge::$pendingDelayMs > 0) {
                 $event->addStamp(new DelayStamp(BitrixBridge::$pendingDelayMs));

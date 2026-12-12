@@ -7,10 +7,10 @@ namespace MauticPlugin\HottourBitrix24Bundle\EventListener;
 use MauticPlugin\HottourBitrix24Bundle\Service\WarmupBudget;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\Mailer\Event\SentMessageEvent;
-use Symfony\Component\Mime\Email;
 
 /**
- * Считает письма моста Битрикса, переданные почтовому серверу, — для суточного лимита (WarmupBudget).
+ * Считает письма рассылок, переданные почтовому серверу, — для суточного лимита (WarmupBudget):
+ * письма моста Битрикса и рассылки/кампании Mautic (WarmupBudget::isBulk).
  */
 final class SentCounterSubscriber implements EventSubscriberInterface
 {
@@ -25,8 +25,8 @@ final class SentCounterSubscriber implements EventSubscriberInterface
 
     public function onSent(SentMessageEvent $event): void
     {
-        if ($event->getMessage()->getOriginalMessage() instanceof Email) {
-            return; // свои письма Mautic (служебные) не считаем
+        if (!WarmupBudget::isBulk($event->getMessage()->getOriginalMessage())) {
+            return; // служебные письма Mautic не считаем
         }
 
         $this->budget->increment();

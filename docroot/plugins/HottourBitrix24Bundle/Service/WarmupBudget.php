@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MauticPlugin\HottourBitrix24Bundle\Service;
 
 use Mautic\CoreBundle\Helper\CoreParametersHelper;
+use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\RawMessage;
 
 /**
  * Суточный лимит отправки писем рассылок (прогрев IP 185.111.105.50).
@@ -13,8 +15,9 @@ use Mautic\CoreBundle\Helper\CoreParametersHelper;
  * список [дата начала, писем в сутки]; 0 — без ограничения. Письма отправляются только в окне
  * hottour_send_window (часы по Алматы) и равномерно: каждую минуту разрешается
  * остаток лимита / оставшиеся минуты окна, но не больше hottour_max_per_minute.
- * Считаются только письма моста Битрикса, реально переданные почтовому серверу
- * (счётчик var/hottour-sent-ГГГГ-ММ-ДД, пишет SentCounterSubscriber).
+ * Считаются письма рассылок, реально переданные почтовому серверу (счётчик
+ * var/hottour-sent-ГГГГ-ММ-ДД, пишет SentCounterSubscriber): письма моста Битрикса
+ * и письма рассылок/кампаний самого Mautic (см. isBulk()); служебные письма — нет.
  */
 final class WarmupBudget
 {
@@ -22,6 +25,17 @@ final class WarmupBudget
 
     public function __construct(private CoreParametersHelper $params)
     {
+    }
+
+    /**
+     * Письмо рассылки, а не служебное: «сырое» письмо моста Битрикса (RawMessage, не Email)
+     * или письмо Mautic по сегменту/кампании — у них Mautic ставит заголовок X-EMAIL-ID
+     * (EmailModel::sendEmailToLists, CampaignSubscriber). Сброс пароля, тест письма
+     * пользователю и т.п. этого заголовка не имеют.
+     */
+    public static function isBulk(RawMessage $message): bool
+    {
+        return !$message instanceof Email || $message->getHeaders()->has('X-EMAIL-ID');
     }
 
     /** null — без ограничения. */
