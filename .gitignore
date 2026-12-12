@@ -1,0 +1,31 @@
+# mail.hottour.com — Mautic 7 (composer recommended-project).
+# В git только код проекта: composer.json/lock, скрипты, наш плагин.
+# Ядро, vendor, сборка, медиа, конфиг с паролями — НЕ в git.
+
+/vendor/
+/node_modules/
+/var/
+/bin/*
+!/bin/console
+
+# config/local.php — пароли БД и почты, ключ шифрования (живёт только на сервере)
+/config/*
+!/config/.gitkeep
+
+/.env.local
+/.env.local.php
+/.env.*.local
+
+# docroot: всё ставит composer/scaffold, кроме нашего плагина
+/docroot/*
+!/docroot/plugins/
+/docroot/plugins/*
+!/docroot/plugins/HottourBitrix24Bundle/
+
+# Windows / редакторы
+Thumbs.db
+.idea/
+.vscode/
+
+# Битрикс: ключ моста не в git
+/bitrix/local/php_interface/hottour_mautic/config.php

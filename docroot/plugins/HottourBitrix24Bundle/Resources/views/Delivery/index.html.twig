@@ -1,0 +1,319 @@
+{% extends '@MauticCore/Default/content.html.twig' %}
+
+{% block mauticContent 'hottourDelivery' %}
+
+{% block headerTitle 'Доставка рассылок' %}
+
+{% macro pct(part, total) %}{% if total > 0 %}{{ (part * 100 / total)|round(1) }}%{% else %}—{% endif %}{% endmacro %}
+
+{% block content %}
+{% import _self as h %}
+{% set final = view.sent + view.hard + view.fired|default(0) + view.blocked + view.other %}
+<div class="pa-md">
+  {% if pause %}
+    <div class="alert alert-danger"><strong>Рассылка на паузе</strong> с {{ pause.since|default('') }}{% if pause.kind == 'auto-spamhaus' %} (автоматически: Spamhaus){% endif %}.
+      {{ pause.reason|default('') }} Письма ждут в очереди Mautic{% if pause.kind == 'auto-spamhaus' %} и уйдут сами, когда IP выйдет из списка{% endif %}.</div>
+  {% endif %}
+
+  {# ===== Сводный отчёт по рассылкам за период ===== #}
+  <div class="panel panel-default">
+    <div class="panel-heading"><h3 class="panel-title">Рассылки за период</h3></div>
+    <div class="panel-body">
+      <form method="get" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" class="mb-md">
+        <label for="hr-from" class="mb-0">С</label>
+        <input id="hr-from" type="date" name="from" value="{{ repFrom }}" class="form-control" style="width:auto">
+        <label for="hr-to" class="mb-0">по</label>
+        <input id="hr-to" type="date" name="to" value="{{ repTo }}" class="form-control" style="width:auto">
+        <label for="hr-posting" class="mb-0">Рассылка</label>
+        <select id="hr-posting" name="posting" class="form-control" style="width:auto;max-width:420px">
+          <option value="">Все за период</option>
+          {% for r in report.all|default([]) %}
+            <option value="{{ r.id }}"{% if postingId == r.id %} selected{% endif %}>{{ r.start|date('d.m.Y') }} — {{ r.title }}</option>
+          {% endfor %}
+        </select>
+        <input type="hidden" name="day" value="{{ selected }}">
+        <button type="submit" class="btn btn-primary">Показать</button>
+      </form>
+
+      {% if report is null %}
+        <div class="alert alert-warning mb-0">Битрикс24 не ответил — статистика прочтений недоступна. Попробуйте обновить страницу позже.</div>
+      {% elseif report.rows is empty %}
+        <div class="text-muted">За период рассылок нет.</div>
+      {% else %}
+        {% set t = report.total %}
+        {% set tBase = t.delivery ? t.delivery.sent : t.passed %}
+        <div class="row">
+          {% for card in [
+            {title: 'Рассылок', value: report.rows|length, hint: repFrom|date('d.m.Y') ~ ' — ' ~ repTo|date('d.m.Y')},
+            {title: 'Адресатов', value: t.all, hint: 'отправлено Битриксом: ' ~ t.passed|number_format(0, ',', ' ')},
+            {title: 'Доставлено', value: t.delivery ? t.delivery.sent : '—', hint: t.delivery ? 'через наш сервер (Postfix)' : 'нет данных о доставке'},
+            {title: 'Прочитали', value: t.read, hint: h.pct(t.read, tBase) ~ ' от доставленных'},
+            {title: 'Перешли по ссылке', value: t.click, hint: h.pct(t.click, tBase) ~ ' от доставленных, ' ~ h.pct(t.click, t.read) ~ ' от прочитавших'},
+            {title: 'Отписались', value: t.unsub, hint: h.pct(t.unsub, tBase) ~ ' от доставленных'},
+          ] %}
+            <div class="col-sm-6 col-md-4 col-lg-2" style="min-width:180px">
+              <div class="panel panel-default mb-sm"><div class="panel-body">
+                <div class="text-muted">{{ card.title }}</div>
+                <div style="font-size:26px;font-weight:600">{{ card.value is same as('—') ? card.value : card.value|number_format(0, ',', ' ') }}</div>
+                <small class="text-muted">{{ card.hint }}</small>
+              </div></div>
+            </div>
+          {% endfor %}
+        </div>
+
+        <div style="overflow-x:auto">
+        <table class="table table-condensed table-striped mb-0">
+          <thead><tr>
+            <th>Рассылка</th><th>Начало</th>
+            <th class="text-right">Адресатов</th><th class="text-right">Отправлено</th><th class="text-right">Ошибок отправки</th>
+            <th class="text-right">Доставлено</th><th class="text-right">Нет адреса</th><th class="text-right">Уволен</th><th class="text-right">Блок / др.</th>
+            <th class="text-right">Прочитали</th><th class="text-right">Перешли</th><th class="text-right">Отписались</th>
+            <th class="text-right" title="Постмастер Mail.ru: письма, пришедшие на ящики Mail.ru">Mail.ru: получено</th><th class="text-right">в спам</th><th class="text-right">жалоб</th>
+          </tr></thead>
+          <tbody>
+          {% for r in report.rows %}
+            {% set base = r.delivery ? r.delivery.sent : r.passed %}
+            <tr>
+              <td style="min-width:200px">{{ r.title }}{% if r.waiting > 0 %} <span class="label label-info">идёт: ещё {{ r.waiting }}</span>{% endif %}{% if r.subject and r.subject != r.title %}<br><small class="text-muted">{{ r.subject }}</small>{% endif %}</td>
+              <td style="white-space:nowrap">{{ r.start|date('d.m.Y H:i') }}</td>
+              <td class="text-right">{{ r.all|number_format(0, ',', ' ') }}</td>
+              <td class="text-right">{{ r.passed|number_format(0, ',', ' ') }}</td>
+              <td class="text-right">{{ r.errors|number_format(0, ',', ' ') }}</td>
+              {% if r.delivery %}
+                <td class="text-right">{{ r.delivery.sent|number_format(0, ',', ' ') }} <small class="text-muted">{{ h.pct(r.delivery.sent, r.passed) }}</small></td>
+                <td class="text-right">{{ r.delivery.hard }}</td>
+                <td class="text-right">{{ r.delivery.fired }}</td>
+                <td class="text-right">{{ r.delivery.blocked + r.delivery.other }}</td>
+              {% else %}
+                <td class="text-right text-muted" colspan="4">нет данных (до 27.11 — через Яндекс)</td>
+              {% endif %}
+              <td class="text-right">{{ r.read }} <small class="text-muted">{{ h.pct(r.read, base) }}</small></td>
+              <td class="text-right">{{ r.click }} <small class="text-muted">{{ h.pct(r.click, base) }}</small></td>
+              <td class="text-right">{{ r.unsub }}</td>
+              {% if r.mailru %}
+                <td class="text-right">{{ r.mailru.messages_sent|number_format(0, ',', ' ') }}{% if r.mailruApprox %}<sup title="по дням выпуска, вместе с другими письмами домена">≈</sup>{% endif %}</td>
+                <td class="text-right">{{ r.mailru.spam }} <small class="text-muted">{{ h.pct(r.mailru.spam, r.mailru.messages_sent) }}</small></td>
+                <td class="text-right">{{ r.mailru.complaints }}</td>
+              {% else %}
+                <td class="text-right text-muted" colspan="3">—</td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        <small class="text-muted">Прочтения, клики, отписки — из Битрикс24 (прочтение видно, только если почтовая программа загрузила картинки, поэтому реальных прочтений больше). Доставка — журнал нашего почтового сервера, по времени отправки выпуска.</small>
+      {% endif %}
+    </div>
+  </div>
+
+
+  {# ===== Не отправлять на почтовые службы (как на mail.generalre.kz) ===== #}
+  {% set skipOn = skip.mailru or skip.gmail or skip.extra|length %}
+  <div class="panel {{ skipOn ? 'panel-warning' : 'panel-default' }}" id="skip-domains">
+    <div class="panel-heading"><h3 class="panel-title">Отправка по почтовым службам{% if skipOn %} — есть отключённые{% endif %}</h3></div>
+    <div class="panel-body">
+      <form method="post" action="{{ path('hottour_delivery_skip') }}" data-toggle="" style="max-width:760px">
+        <input type="hidden" name="_token" value="{{ csrf_token('hottour_skip') }}">
+        <div class="checkbox" style="margin-top:0">
+          <label><input type="checkbox" name="mailru" value="1"{% if skip.mailru %} checked{% endif %}>
+            <strong>Не отправлять на Mail.ru</strong> <small class="text-muted">({{ mailruDomains|join(', ') }})</small></label>
+        </div>
+        <div class="form-group" style="margin-left:20px">
+          <label for="mailru-limit">Лимит на Mail.ru, писем в сутки <small class="text-muted">(0 — без лимита; действует, когда галочка выше снята)</small></label>
+          <input id="mailru-limit" type="number" name="mailru_limit" min="0" max="100000" step="1" value="{{ skip.mailru_limit }}" class="form-control" style="max-width:160px">
+          <small class="text-muted">Письма сверх лимита не теряются: ждут в очереди следующего дня. Внутри дня уходят равномерно в окне отправки.
+          {% if mailruPlan|length %}<br>План Mail.ru: {% for d, n in mailruPlan %}{{ d|date('d.m') }} — {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}.{% endif %}</small>
+        </div>
+        <div class="checkbox">
+          <label><input type="checkbox" name="gmail" value="1"{% if skip.gmail %} checked{% endif %}>
+            <strong>Не отправлять на Gmail</strong> <small class="text-muted">({{ gmailDomains|join(', ') }})</small></label>
+        </div>
+        <div class="form-group">
+          <label for="skip-extra">Другие домены, на которые не отправлять <small class="text-muted">(через пробел или запятую; поддомены тоже)</small></label>
+          <input id="skip-extra" type="text" name="extra" value="{{ skip.extra|join(', ') }}" class="form-control" placeholder="например: yandex.ru, rambler.ru">
+        </div>
+        {% if is_granted('ROLE_ADMIN') %}
+          <button type="submit" class="btn btn-primary">Сохранить</button>
+        {% else %}
+          <p class="text-muted mb-0">Менять может только администратор.</p>
+        {% endif %}
+      </form>
+      <p class="text-muted mt-sm mb-0"><small>Письма на отключённые службы не уходят: мост не ставит их в очередь, а уже стоящие в очереди снимает при отправке. Адрес в стоп-лист Битрикса и в «Не связываться» не попадает — после того как галочку снимете, следующие рассылки на него снова пойдут. Пропущенные письма в дневной лимит не входят.</small></p>
+      {% if skipDays|length %}
+        <p class="mb-0 mt-sm"><small>Не отправлено из-за этой настройки:
+          {% for d, g in skipDays %}{{ d|date('d.m') }} — {% if g.mailru|default(0) %}Mail.ru {{ g.mailru }}{% endif %}{% if g.gmail|default(0) %}{% if g.mailru|default(0) %}, {% endif %}Gmail {{ g.gmail }}{% endif %}{% if g.other|default(0) %}{% if g.mailru|default(0) or g.gmail|default(0) %}, {% endif %}другие {{ g.other }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}
+        </small></p>
+      {% endif %}
+    </div>
+  </div>
+
+  {# ===== Постмастер Mail.ru ===== #}
+  <div class="panel panel-default">
+    <div class="panel-heading"><h3 class="panel-title">Mail.ru Постмастер (hottour.com) — {{ repFrom|date('d.m.Y') }} — {{ repTo|date('d.m.Y') }}</h3></div>
+    <div class="panel-body">
+      {% if mailru is null %}
+        <div class="text-muted">Данных ещё нет — сервер загружает статистику Mail.ru раз в час.</div>
+      {% else %}
+        {% if mailru.error %}<div class="alert alert-warning">Последняя загрузка не удалась: {{ mailru.error }}. Показаны прошлые данные.</div>{% endif %}
+        {% set m = mailruTotal %}
+        {% if m is null %}
+          <div class="text-muted">За период писем на Mail.ru нет.</div>
+        {% else %}
+          <div class="row">
+            {% for card in [
+              {title: 'Получено ящиками Mail.ru', value: m.messages_sent, hint: 'доставлено: ' ~ m.delivered|number_format(0, ',', ' ')},
+              {title: 'В спам', value: m.spam, hint: h.pct(m.spam, m.messages_sent) ~ ' от полученных' ~ (m.probably_spam ? ', «вероятно спам»: ' ~ m.probably_spam : '')},
+              {title: 'Жалобы «Это спам»', value: m.complaints, hint: h.pct(m.complaints, m.messages_sent) ~ ' — норма до 0,1 %'},
+              {title: 'Прочитали', value: m.read, hint: h.pct(m.read, m.delivered) ~ ' от доставленных'},
+              {title: 'Удалили не читая', value: m.deleted_unread, hint: h.pct(m.deleted_unread, m.delivered) ~ ' от доставленных'},
+            ] %}
+              <div class="col-sm-6 col-md-4 col-lg-2" style="min-width:180px">
+                <div class="panel panel-default mb-sm"><div class="panel-body">
+                  <div class="text-muted">{{ card.title }}</div>
+                  <div style="font-size:26px;font-weight:600">{{ card.value|number_format(0, ',', ' ') }}</div>
+                  <small class="text-muted">{{ card.hint }}</small>
+                </div></div>
+              </div>
+            {% endfor %}
+          </div>
+          <div style="overflow-x:auto">
+          <table class="table table-condensed table-striped mb-0">
+            <thead><tr><th>День</th><th class="text-right">Получено</th><th class="text-right">Доставлено</th><th class="text-right">В спам</th><th class="text-right">Жалоб</th><th class="text-right">Прочитали</th><th class="text-right">Удалили не читая</th></tr></thead>
+            <tbody>
+            {% for d, r in mailruDays %}
+              <tr>
+                <td>{{ d|date('d.m.Y') }}</td>
+                <td class="text-right">{{ r.messages_sent|number_format(0, ',', ' ') }}</td>
+                <td class="text-right">{{ r.delivered|number_format(0, ',', ' ') }}</td>
+                <td class="text-right">{{ r.spam }} <small class="text-muted">{{ h.pct(r.spam, r.messages_sent) }}</small></td>
+                <td class="text-right">{{ r.complaints }}</td>
+                <td class="text-right">{{ r.read }} <small class="text-muted">{{ h.pct(r.read, r.delivered) }}</small></td>
+                <td class="text-right">{{ r.deleted_unread }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+          </div>
+        {% endif %}
+        <small class="text-muted">Данные Постмастера Mail.ru (обновляются раз в час, последнее обновление: {{ mailru.updated|date('d.m.Y H:i') }}). По выпуску точно — с 29.11.2026 (заголовок X-Mailru-Msgtype); для прежних выпусков — по дням выпуска (знак ≈).</small>
+      {% endif %}
+    </div>
+  </div>
+
+  <h3 class="mt-lg">Доставка по дням</h3>
+  <form method="get" class="mb-md" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <input type="hidden" name="from" value="{{ repFrom }}"><input type="hidden" name="to" value="{{ repTo }}"><input type="hidden" name="posting" value="{{ postingId }}">
+    <label for="hd-day" class="mb-0">День:</label>
+    <select id="hd-day" name="day" class="form-control" style="width:auto" onchange="this.form.submit()">
+      <option value="all"{% if selected == 'all' %} selected{% endif %}>Все дни</option>
+      {% for day, d in days %}
+        <option value="{{ day }}"{% if selected == day %} selected{% endif %}>{{ day|date('d.m.Y') }} — {{ d.sent + d.hard + d.blocked + d.other }} писем</option>
+      {% endfor %}
+    </select>
+    <span class="text-muted">Обновлено: {{ updated ? updated|date('d.m.Y H:i') : 'ещё нет данных' }} (каждые 5 минут)</span>
+  </form>
+
+  <div class="row">
+    {% for card in [
+      {title: 'Доставлено', value: view.sent, hint: h.pct(view.sent, final) ~ ' от завершённых', cls: 'text-success'},
+      {title: 'Адреса не существует', value: view.hard, hint: 'отключены в Mautic и Битриксе', cls: 'text-danger'},
+      {title: 'Уволен (Microsoft 365)', value: view.fired|default(0), hint: 'корп. почта: сотрудника нет; поле «Уволен»', cls: 'text-danger'},
+      {title: 'Заблокировано получателем', value: view.blocked, hint: 'репутация / фильтр, адрес живой', cls: 'text-warning'},
+      {title: 'Другие отказы', value: view.other, hint: 'окончательные, без отключения', cls: ''},
+      {title: 'Временные отказы', value: view.deferred, hint: 'попыток; Postfix повторяет до 5 дней', cls: 'text-muted'},
+    ] %}
+      <div class="col-sm-6 col-md-4 col-lg-2" style="min-width:190px">
+        <div class="panel panel-default"><div class="panel-body">
+          <div class="text-muted">{{ card.title }}</div>
+          <div class="{{ card.cls }}" style="font-size:28px;font-weight:600">{{ card.value|number_format(0, ',', ' ') }}</div>
+          <small class="text-muted">{{ card.hint }}</small>
+        </div></div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="panel panel-default"><div class="panel-body">
+    <strong>Лимит отправки (прогрев IP):</strong>
+    {% if warmup.limit is null %}без ограничения{% else %}{{ warmup.limit|number_format(0, ',', ' ') }} писем в сутки, окно {{ warmup.window }} (Алматы), отправлено сегодня {{ warmup.sent|number_format(0, ',', ' ') }}{% endif %}
+    — сейчас {{ warmup.allowed }} в минуту ({{ warmup.reason }}).
+    <br><strong>Сейчас в работе:</strong>
+    очередь Mautic — {{ mQueue|number_format(0, ',', ' ') }} писем,
+    очередь Postfix — {{ pfQueue is null ? '—' : pfQueue|number_format(0, ',', ' ') }} писем (ждут отправки или повтора).
+    &nbsp; <strong>Запрет отправки в Mautic:</strong> ошибка адреса — {{ dncBounce|number_format(0, ',', ' ') }}, отписка — {{ dncUnsub|number_format(0, ',', ' ') }}.
+    <br><small class="text-muted">Прочтения, клики и отписки по письму — в Битрикс24: Маркетинг → Рассылки → письмо → Статистика. «Отправлено» в Битриксе значит «передано в Mautic», доставку показывает эта страница.</small>
+  </div></div>
+
+  <div class="row">
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><h3 class="panel-title">По почтовым сервисам</h3></div>
+        <table class="table table-condensed table-striped mb-0">
+          <thead><tr><th>Сервис</th><th class="text-right">Доставлено</th><th class="text-right">Нет адреса</th><th class="text-right">Уволен</th><th class="text-right">Блок</th><th class="text-right">Другое</th><th class="text-right">Доставка</th></tr></thead>
+          <tbody>
+          {% for name, r in providers %}
+            {% set t = r.sent + r.hard + r.fired|default(0) + r.blocked + r.other %}
+            <tr><td>{{ name }}</td><td class="text-right">{{ r.sent }}</td><td class="text-right">{{ r.hard }}</td><td class="text-right">{{ r.fired|default(0) }}</td><td class="text-right">{{ r.blocked }}</td><td class="text-right">{{ r.other }}</td><td class="text-right">{{ h.pct(r.sent, t) }}</td></tr>
+          {% else %}
+            <tr><td colspan="7" class="text-muted">Нет данных</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel panel-default">
+        <div class="panel-heading"><h3 class="panel-title">Причины отказов (кроме «адреса нет»)</h3></div>
+        <table class="table table-condensed table-striped mb-0">
+          <thead><tr><th>Тип</th><th>Причина</th><th class="text-right">Раз</th></tr></thead>
+          <tbody>
+          {% for r in reasons %}
+            <tr>
+              <td style="white-space:nowrap">{{ {'blocked': 'блок', 'other': 'отказ', 'deferred': 'временно'}[r.kind] ?? r.kind }}</td>
+              <td style="word-break:break-word">{{ r.text }}</td>
+              <td class="text-right">{{ r.count }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="3" class="text-muted">Нет отказов</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="col-md-6">
+      <div class="panel panel-default">
+        <div class="panel-heading"><h3 class="panel-title">По доменам (40 крупнейших)</h3></div>
+        <table class="table table-condensed table-striped mb-0">
+          <thead><tr><th>Домен</th><th class="text-right">Доставлено</th><th class="text-right">Нет адреса</th><th class="text-right">Уволен</th><th class="text-right">Блок</th><th class="text-right">Другое</th><th class="text-right">Врем.</th></tr></thead>
+          <tbody>
+          {% for name, r in domains %}
+            <tr><td>{{ name }}</td><td class="text-right">{{ r.sent }}</td><td class="text-right">{{ r.hard }}</td><td class="text-right">{{ r.fired|default(0) }}</td><td class="text-right">{{ r.blocked }}</td><td class="text-right">{{ r.other }}</td><td class="text-right">{{ r.deferred }}</td></tr>
+          {% else %}
+            <tr><td colspan="7" class="text-muted">Нет данных</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel panel-default">
+    <div class="panel-heading"><h3 class="panel-title">Последние окончательные отказы</h3></div>
+    <table class="table table-condensed table-striped mb-0">
+      <thead><tr><th>Время</th><th>Адрес</th><th>Итог</th><th>Ответ сервера получателя</th></tr></thead>
+      <tbody>
+      {% for r in recent %}
+        <tr>
+          <td style="white-space:nowrap">{{ r.time|date('d.m H:i') }}</td>
+          <td>{{ r.email }}</td>
+          <td style="white-space:nowrap">{{ {'hard': 'адреса нет — отключён', 'fired': 'уволен — отключён', 'blocked': 'блок', 'other': 'отказ'}[r.kind] ?? r.kind }}</td>
+          <td style="word-break:break-word"><small>{{ r.dsn }} {{ r.reason }}</small></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="text-muted">Нет отказов</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
