@@ -22,8 +22,8 @@ Postfix нашего сервера (Plesk on.hseipaa.kz) через sendmail �
 - Plesk, подписка hottour.com, поддомен mail.hottour.com (id 76, создан 11.12.2026, клиент Plesk it@hottour.com), IP 185.111.105.50.
 - Код: `/var/www/vhosts/hottour.com/mail.hottour.com/mautic`, корень сайта — `mautic/docroot`.
 - PHP 8.5 FPM, MariaDB 12.3 (база `mail_hottour`).
-- Выкладка: push в `master` → вебхук GitHub → Plesk Git (домен mail.hottour.com, путь `/mail.hottour.com/mautic`) → `bash deploy.sh`.
-- Cron: задачи Plesk подписки hottour.com через `cron.sh` (номера — в ТЗ §8 после создания).
+- Выкладка: push в `master` → вебхук GitHub (добавлен 12.12.2026) → Plesk Git (домен mail.hottour.com, путь `/mail.hottour.com/mautic`, режим auto) → `bash deploy.sh`. После каждого push — проверить коммит на сервере и сайт.
+- Cron: задачи Plesk подписки hottour.com 416–425 через `cron.sh` + root `/etc/cron.d/hottour-bounces` (ТЗ §8).
 
 ## Плагин Битрикс24
 
