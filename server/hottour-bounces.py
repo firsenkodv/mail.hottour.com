@@ -341,7 +341,14 @@ def dsn_failures(msg):
             diag = re.sub(r'\s+', ' ', b.get('Diagnostic-Code') or '').strip()
             m = re.search(r'([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})', rcpt)
             if action == 'failed' and m and re.match(r'^\d\.\d+\.\d+$', status):
-                res.append((m.group(1).lower(), status, diag))
+                addr = m.group(1).lower()
+                # письмо ушло на адрес с мусором после домена (gmail.com_, «mail.ru »): отказ относится
+                # к испорченному адресу, а не к правильному — правильный не запрещаем
+                raw_rcpt = rcpt.split(';', 1)[-1].strip().strip('<>').lower()
+                named = re.search(r'name=(\S+?)\s+type=', diag)
+                if (raw_rcpt and raw_rcpt != addr) or (named and named.group(1).lower().rstrip('.') != addr.split('@')[1]):
+                    continue
+                res.append((addr, status, diag))
     return res
 
 
