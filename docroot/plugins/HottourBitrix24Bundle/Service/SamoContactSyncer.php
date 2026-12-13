@@ -27,6 +27,9 @@ use Psr\Log\LoggerInterface;
  *  - «отказ от рекламы» в САМО (reclamadisclaim) ставит запрет «Не беспокоить»
  *    в Mautic; обратного не делается: отписавшийся в Mautic остаётся
  *    отписанным, даже если в САМО галку сняли;
+ *    (13.12.2026: список human роли «API Mautic» это поле не отдаёт, карточка
+ *    human/<id> — 403; код оставлен на случай, если САМО добавит поле);
+ *  - «покупал тур» — по отдельному проходу списка с фильтром ppurchcountmin=1;
  *  - контакт, который был в САМО и пропал, не удаляется — только перестаёт
  *    обновляться (удаление — вручную).
  *
@@ -38,6 +41,9 @@ final class SamoContactSyncer
     public const TAG_ALL    = 'САМО';
     public const TAG_BUYER  = 'САМО: покупал тур';
     public const DNC_REASON = 'САМО: отказ от рекламы';
+
+    /** Метка строки «покупал тур» — ставит команда по проходу ppurchcountmin=1. */
+    public const BUYER_FLAG = '_samo_buyer';
 
     /** Свои поля контакта Mautic (создаются при первом запуске). */
     public const FIELDS = [
@@ -154,7 +160,7 @@ final class SamoContactSyncer
             'samo_id'  => (string) ($row['id'] ?? ''),
             'email'    => $email,
             'unsub'    => $this->truthy($row['reclamadisclaim'] ?? null),
-            'buyer'    => null !== $tours && $tours > 0,
+            'buyer'    => (null !== $tours && $tours > 0) || true === ($row[self::BUYER_FLAG] ?? null),
             'fields'   => array_filter([
                 'firstname'      => $first,
                 'lastname'       => $last,

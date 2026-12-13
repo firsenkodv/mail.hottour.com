@@ -119,8 +119,30 @@ final class SamoSyncCommand extends ModeratedCommand
                 return $this->check($client, $filters, $output);
             }
 
+            // В строке списка human нет числа туров: покупателей отбираем
+            // отдельным проходом с фильтром ppurchcountmin=1 (≈1,8 тыс. строк, 4 запроса).
+            if ('buyers' === $integration->getAudience()) {
+                $buyers = true;
+            } else {
+                $buyers = [];
+
+                foreach ($client->pages('human', $filters + ['ppurchcountmin' => 1]) as $rows) {
+                    foreach ($rows as $row) {
+                        $buyers[(string) ($row['id'] ?? '')] = true;
+                    }
+                }
+
+                unset($buyers['']);
+
+                if ($output->isVerbose()) {
+                    $output->writeln(sprintf('  … покупателей в САМО: %d', count($buyers)));
+                }
+            }
+
             $pages = $client->pages('human', $filters, $limit);
         }
+
+        $buyers ??= [];
 
         $stats = ['fetched' => 0, 'with_email' => 0, 'created' => 0, 'updated' => 0, 'unsub' => 0, 'buyers' => 0,
             'skip_no_email' => 0, 'skip_staff' => 0, 'skip_own_domain' => 0, 'duplicates' => 0, 'errors' => 0];
@@ -131,6 +153,11 @@ final class SamoSyncCommand extends ModeratedCommand
         foreach ($pages as $rows) {
             foreach ($rows as $row) {
                 ++$stats['fetched'];
+
+                if (true === $buyers || isset($buyers[(string) ($row['id'] ?? '')])) {
+                    $row[SamoContactSyncer::BUYER_FLAG] = true;
+                }
+
                 $person = $this->syncer->fromHuman($row, $skip);
 
                 if (null === $person) {
@@ -226,6 +253,9 @@ final class SamoSyncCommand extends ModeratedCommand
         $withMail = count(array_filter($filtered, fn ($r) => null !== $this->syncer->fromHuman($r)));
         $output->writeln(sprintf('С фильтрами %s: %d строк, из них годных к загрузке %d.',
             json_encode($filters, JSON_UNESCAPED_UNICODE), count($filtered), $withMail));
+
+        $buyers = SamoClient::rows($client->get('human', $filters + ['ppurchcountmin' => 1, 'ptakerecords' => 20, 'pskiprecords' => 0]));
+        $output->writeln(sprintf('Фильтр «покупал тур» (ppurchcountmin=1): %d строк из 20 запрошенных.', count($buyers)));
 
         if ([] === $filtered && [] !== $plain) {
             $output->writeln('<comment>Фильтр ничего не вернул — поставьте hottour_samo_mail_filter=false в config/local.php.</comment>');
