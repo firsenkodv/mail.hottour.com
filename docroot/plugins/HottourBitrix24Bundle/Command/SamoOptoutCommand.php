@@ -105,6 +105,12 @@ final class SamoOptoutCommand extends ModeratedCommand
             $this->syncer->prepare($dryRun);
             $errors = 0;
 
+            if (!$this->hasColumn('leads', 'samo_id')) {
+                $output->writeln('Контактов из САМО в Mautic ещё нет (поле samo_id не создано) — сначала hottour:samo:sync.');
+
+                return self::SUCCESS;
+            }
+
             if ($push) {
                 $errors += $this->push($client, $dryRun, $limit, $output);
             }
