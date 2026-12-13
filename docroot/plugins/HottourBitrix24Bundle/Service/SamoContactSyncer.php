@@ -45,6 +45,14 @@ final class SamoContactSyncer
 
     /** Метка строки «покупал тур» — ставит команда по проходу ppurchcountmin=1. */
     public const BUYER_FLAG = '_samo_buyer';
+    public const COUNTRIES  = '_samo_countries';
+
+    /** Короткие имена стран для поля samo_countries (по ним фильтруют сегменты). */
+    private const COUNTRY_SHORT = [
+        'Объединенные Арабские Эмираты' => 'ОАЭ',
+        'Объединённые Арабские Эмираты' => 'ОАЭ',
+        'Доминиканская Республика'      => 'Доминикана',
+    ];
 
     /** Свои поля контакта Mautic (создаются при первом запуске). */
     public const FIELDS = [
@@ -54,6 +62,7 @@ final class SamoContactSyncer
         'samo_tours'     => ['САМО: число туров', 'number'],
         'samo_last_tour' => ['САМО: окончание последнего тура', 'date'],
         'samo_optout_sent' => ['САМО: отказ от рекламы передан', 'date'],
+        'samo_countries' => ['САМО: страны поездок', 'text'],
     ];
 
     /** Сегменты (статические, пополняются синхронизацией). */
@@ -173,6 +182,7 @@ final class SamoContactSyncer
                 'samo_office'    => $this->clean($row['firstofficeid'] ?? $row['officeid'] ?? ''),
                 'samo_tours'     => null === $tours ? '' : (string) $tours,
                 'samo_last_tour' => $lastTour,
+                'samo_countries' => mb_substr($this->clean($row[self::COUNTRIES] ?? ''), 0, 191),
             ], static fn ($v) => '' !== (string) $v),
         ];
     }
@@ -333,6 +343,33 @@ final class SamoContactSyncer
     private function truthy(mixed $value): bool
     {
         return true === $value || 1 === $value || in_array(mb_strtolower(trim((string) $value)), ['1', 'true', 'да', 'yes'], true);
+    }
+
+    /**
+     * Страны одной заявки САМО (reservation.countrylist, через запятую).
+     * Гоа в САМО — «Индия»; отличаем по названию программы (Гоа/ГОА/Goa).
+     *
+     * @return list<string>
+     */
+    public static function countries(string $countryList, string $programName = ''): array
+    {
+        $out = [];
+
+        foreach (preg_split('/\s*[,;]\s*/u', trim($countryList)) ?: [] as $name) {
+            $name = trim($name);
+
+            if ('' === $name || 'Cruise' === $name) {
+                continue;
+            }
+
+            if ('Индия' === $name && preg_match('/гоа|goa/iu', $programName)) {
+                $name = 'Гоа';
+            }
+
+            $out[] = self::COUNTRY_SHORT[$name] ?? $name;
+        }
+
+        return array_values(array_unique($out));
     }
 
     private function clean(mixed $value): string

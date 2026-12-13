@@ -166,6 +166,7 @@ final class SamoSyncCommand extends ModeratedCommand
                 if (null !== $tours) {
                     $row['buy_tourcount']      = $tours[$rowId]['count'] ?? 0;
                     $row['maxsubclaimdateend'] = $tours[$rowId]['last'] ?? '';
+                    $row[SamoContactSyncer::COUNTRIES] = implode(', ', array_keys($tours[$rowId]['countries'] ?? []));
                 }
 
                 if (true === $buyers || isset($buyers[$rowId])) {
@@ -244,6 +245,10 @@ final class SamoSyncCommand extends ModeratedCommand
                     $end = substr((string) ($r['dateend'] ?? ''), 0, 10);
                     $tours[$id]['count'] = ($tours[$id]['count'] ?? 0) + 1;
                     $tours[$id]['last']  = max($tours[$id]['last'] ?? '', $end);
+
+                    foreach (SamoContactSyncer::countries((string) ($r['countrylist'] ?? ''), (string) ($r['programname'] ?? '')) as $country) {
+                        $tours[$id]['countries'][$country] = true;
+                    }
                 }
             }
         } catch (\RuntimeException $e) {
