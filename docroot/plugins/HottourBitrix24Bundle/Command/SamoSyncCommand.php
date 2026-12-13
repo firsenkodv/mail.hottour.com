@@ -119,9 +119,15 @@ final class SamoSyncCommand extends ModeratedCommand
                 return $this->check($client, $filters, $output);
             }
 
-            // В строке списка human нет числа туров: покупателей отбираем
-            // отдельным проходом с фильтром ppurchcountmin=1 (≈1,8 тыс. строк, 4 запроса).
-            if ('buyers' === $integration->getAudience()) {
+            // В строке списка human нет числа туров. Считаем их по заявкам
+            // (reservation, ≈3 тыс. строк; право «Заявки: чтение» у роли с 13.12.2026):
+            // заказчик заявки = recipientid. Без права на заявки — запасной путь:
+            // покупатели фильтром ppurchcountmin=1 (без числа и дат).
+            $tours = $this->tours($client, $output);
+
+            if (null !== $tours) {
+                $buyers = [];
+            } elseif ('buyers' === $integration->getAudience()) {
                 $buyers = true;
             } else {
                 $buyers = [];
@@ -143,6 +149,7 @@ final class SamoSyncCommand extends ModeratedCommand
         }
 
         $buyers ??= [];
+        $tours  ??= null;
 
         $stats = ['fetched' => 0, 'with_email' => 0, 'created' => 0, 'updated' => 0, 'unsub' => 0, 'buyers' => 0,
             'skip_no_email' => 0, 'skip_staff' => 0, 'skip_own_domain' => 0, 'duplicates' => 0, 'errors' => 0];
@@ -154,7 +161,14 @@ final class SamoSyncCommand extends ModeratedCommand
             foreach ($rows as $row) {
                 ++$stats['fetched'];
 
-                if (true === $buyers || isset($buyers[(string) ($row['id'] ?? '')])) {
+                $rowId = (string) ($row['id'] ?? '');
+
+                if (null !== $tours) {
+                    $row['buy_tourcount']      = $tours[$rowId]['count'] ?? 0;
+                    $row['maxsubclaimdateend'] = $tours[$rowId]['last'] ?? '';
+                }
+
+                if (true === $buyers || isset($buyers[$rowId])) {
                     $row[SamoContactSyncer::BUYER_FLAG] = true;
                 }
 
@@ -208,6 +222,44 @@ final class SamoSyncCommand extends ModeratedCommand
     }
 
     /**
+     * Туры по заказчикам из списка заявок: recipientid → число заявок (без
+     * корзины и отменённых) и дата окончания последнего тура. null — заявки
+     * роли недоступны (тогда запасной путь через ppurchcountmin).
+     *
+     * @return array<string, array{count: int, last: string}>|null
+     */
+    private function tours(SamoClient $client, OutputInterface $output): ?array
+    {
+        $tours = [];
+
+        try {
+            foreach ($client->pages('reservation') as $rows) {
+                foreach ($rows as $r) {
+                    $id = (string) ($r['recipientid'] ?? '');
+
+                    if ('' === $id || !empty($r['trash']) || !empty($r['canceldate'])) {
+                        continue;
+                    }
+
+                    $end = substr((string) ($r['dateend'] ?? ''), 0, 10);
+                    $tours[$id]['count'] = ($tours[$id]['count'] ?? 0) + 1;
+                    $tours[$id]['last']  = max($tours[$id]['last'] ?? '', $end);
+                }
+            }
+        } catch (\RuntimeException $e) {
+            $this->logger->warning('САМО sync: заявки недоступны, покупатели по ppurchcountmin: '.$e->getMessage());
+
+            return null;
+        }
+
+        if ($output->isVerbose()) {
+            $output->writeln(sprintf('  … заказчиков с турами по заявкам: %d', count($tours)));
+        }
+
+        return $tours;
+    }
+
+    /**
      * Фильтры списка human (sta:api_info). pmail отбирает по подстроке;
      * отключается параметром hottour_samo_mail_filter=false, если провайдер
      * его не понимает (--check покажет).
@@ -256,6 +308,23 @@ final class SamoSyncCommand extends ModeratedCommand
 
         $buyers = SamoClient::rows($client->get('human', $filters + ['ppurchcountmin' => 1, 'ptakerecords' => 20, 'pskiprecords' => 0]));
         $output->writeln(sprintf('Фильтр «покупал тур» (ppurchcountmin=1): %d строк из 20 запрошенных.', count($buyers)));
+
+        try {
+            $res = SamoClient::rows($client->get('reservation', ['ptakerecords' => 5, 'pskiprecords' => 0]));
+            $output->writeln(sprintf('Заявки (reservation): доступны, %d строк из 5; поля заказчика и дат: %s.', count($res),
+                [] === $res ? '—' : (isset($res[0]['recipientid'], $res[0]['dateend']) ? 'есть' : 'НЕТ')));
+        } catch (\RuntimeException $e) {
+            $output->writeln('<comment>Заявки недоступны роли: '.$e->getMessage().'</comment>');
+        }
+
+        if ([] !== $plain) {
+            try {
+                $flag = SamoClient::reclamaDisclaim($client->card((int) $plain[0]['id']));
+                $output->writeln('Карточка recipient/<id>: доступна, поле «отказ от рекламы» '.(null === $flag ? 'пустое' : 'есть').'.');
+            } catch (\RuntimeException $e) {
+                $output->writeln('<comment>Карточка recipient/<id> недоступна: '.$e->getMessage().'</comment>');
+            }
+        }
 
         if ([] === $filtered && [] !== $plain) {
             $output->writeln('<comment>Фильтр ничего не вернул — поставьте hottour_samo_mail_filter=false в config/local.php.</comment>');

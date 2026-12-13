@@ -14,7 +14,8 @@ namespace MauticPlugin\HottourBitrix24Bundle\Service;
  *
  * Доступ к провайдеру ограничен списком IP самого САМО (HTTPAccess=htaSomeIP);
  * 185.111.105.50 в списке есть. Пароль идёт по HTTP в Basic — пользователь
- * mautic имеет роль только на чтение физлиц (ТЗ §6.0).
+ * mautic (роль «API Mautic», расширена 13.12.2026): чтение и изменение физлиц,
+ * чтение заявок (ТЗ §6.0).
  */
 final class SamoClient
 {
@@ -96,6 +97,82 @@ final class SamoClient
     }
 
     /**
+     * Карточка контрагента (физлица) целиком: recipient/<id> → packet.
+     * «Отказ от рекламы» — в packet.human[0].reclamadisclaim (в списке human
+     * этого поля нет, а тип human в API не открывается по id — 403).
+     *
+     * @return array<string, mixed>
+     */
+    public function card(int $id): array
+    {
+        $data = $this->get('recipient/'.$id);
+
+        return is_array($data['packet'] ?? null) ? $data['packet'] : [];
+    }
+
+    public static function reclamaDisclaim(array $card): ?bool
+    {
+        $human = $card['human'] ?? null;
+        $human = is_array($human) && array_is_list($human) ? ($human[0] ?? null) : $human;
+
+        if (!is_array($human) || !array_key_exists('reclamadisclaim', $human) || null === $human['reclamadisclaim']) {
+            return null;
+        }
+
+        return (bool) $human['reclamadisclaim'];
+    }
+
+    /**
+     * Ставит/снимает «отказ от рекламы» в карточке САМО. Чтобы не затереть
+     * другие поля, отправляется полная карточка из ответа блокировки
+     * (lock → PUT с __hash__), изменено только одно поле; при ошибке — unlock.
+     *
+     * @return bool true — изменено, false — уже было так
+     */
+    public function setReclamaDisclaim(int $id, bool $value): bool
+    {
+        if (null === $this->sid) {
+            $this->login();
+        }
+
+        $locked = $this->request('GET', 'recipient/'.$id.'/lock');
+        $packet = $locked['packet'] ?? null;
+        $hash   = $locked['__hash__'] ?? null;
+
+        if (!is_array($packet) || null === $hash) {
+            throw new \RuntimeException("САМО: карточка {$id} не заблокирована для изменения (нет packet/__hash__).");
+        }
+
+        try {
+            if ($value === self::reclamaDisclaim($packet)) {
+                $this->request('PUT', 'recipient/'.$id.'/unlock');
+
+                return false;
+            }
+
+            if (is_array($packet['human'] ?? null) && array_is_list($packet['human']) && isset($packet['human'][0])) {
+                $packet['human'][0]['reclamadisclaim'] = $value;
+            } elseif (is_array($packet['human'] ?? null)) {
+                $packet['human']['reclamadisclaim'] = $value;
+            } else {
+                throw new \RuntimeException("САМО: у карточки {$id} нет данных физлица.");
+            }
+
+            $this->request('PUT', 'recipient/'.$id, [], [], true, ['packet' => $packet, '__hash__' => $hash]);
+        } catch (\Throwable $e) {
+            try {
+                $this->request('PUT', 'recipient/'.$id.'/unlock');
+            } catch (\Throwable) {
+                // блокировка снимется сама по таймауту сессии
+            }
+
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /**
      * Постранично отдаёт строки списка, пока не придёт неполная страница.
      *
      * @param array<string, scalar> $filters
@@ -151,12 +228,13 @@ final class SamoClient
     }
 
     /**
-     * @param array<string, scalar> $query
-     * @param array<int, string>    $headers
+     * @param array<string, scalar>     $query
+     * @param array<int, string>        $headers
+     * @param array<string, mixed>|null $body    JSON-тело (PUT)
      *
      * @return array<mixed>
      */
-    private function request(string $method, string $path, array $query = [], array $headers = [], bool $withSid = true): array
+    private function request(string $method, string $path, array $query = [], array $headers = [], bool $withSid = true, ?array $body = null): array
     {
         $url = $this->base.ltrim($path, '/').([] === $query ? '' : '?'.http_build_query($query));
 
@@ -178,25 +256,28 @@ final class SamoClient
                 CURLOPT_HTTPHEADER     => $headers,
             ];
 
-            if ('POST' === $method) {
+            if (null !== $body) {
+                $options[CURLOPT_POSTFIELDS] = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $options[CURLOPT_HTTPHEADER][] = 'Content-Type: application/json';
+            } elseif ('POST' === $method || 'PUT' === $method) {
                 $options[CURLOPT_POSTFIELDS] = '';
             }
 
             curl_setopt_array($ch, $options);
 
-            $body  = curl_exec($ch);
+            $resp  = curl_exec($ch);
             $code  = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             $error = curl_error($ch);
             curl_close($ch);
 
             // сбой связи или перегрузка провайдера — до 3 попыток с паузой
-            if ((false === $body || $code >= 500) && $attempt < 3) {
+            if ((false === $resp || $code >= 500) && $attempt < 3 && 'GET' === $method) {
                 sleep(5 * $attempt);
 
                 continue;
             }
 
-            if (false === $body) {
+            if (false === $resp) {
                 throw new \RuntimeException("САМО: нет ответа от {$this->base} ({$error})");
             }
 
@@ -205,17 +286,17 @@ final class SamoClient
             }
 
             if ($code >= 400) {
-                throw new \RuntimeException(sprintf('САМО: %d на %s %s: %s', $code, $method, $path, mb_substr(trim((string) $body), 0, 300)));
+                throw new \RuntimeException(sprintf('САМО: %d на %s %s: %s', $code, $method, $path, mb_substr(trim((string) $resp), 0, 300)));
             }
 
-            if ('' === trim((string) $body)) {
+            if ('' === trim((string) $resp)) {
                 return [];
             }
 
-            $data = json_decode((string) $body, true);
+            $data = json_decode((string) $resp, true);
 
             if (!is_array($data)) {
-                throw new \RuntimeException(sprintf('САМО: ответ на %s — не JSON: %s', $path, mb_substr(trim((string) $body), 0, 200)));
+                throw new \RuntimeException(sprintf('САМО: ответ на %s — не JSON: %s', $path, mb_substr(trim((string) $resp), 0, 200)));
             }
 
             return $data;
