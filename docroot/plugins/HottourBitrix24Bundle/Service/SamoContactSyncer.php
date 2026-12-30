@@ -6,6 +6,7 @@ namespace MauticPlugin\HottourBitrix24Bundle\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Mautic\CoreBundle\Helper\CoreParametersHelper;
+use Mautic\CoreBundle\Helper\InputHelper;
 use Mautic\LeadBundle\Entity\DoNotContact as DNC;
 use Mautic\LeadBundle\Entity\Lead;
 use Mautic\LeadBundle\Entity\LeadField;
@@ -273,11 +274,15 @@ final class SamoContactSyncer
     /**
      * В карточке САМО одно поле почты; на всякий случай берём первый
      * корректный адрес, если там несколько через запятую/точку с запятой.
+     *
+     * Адрес, который Mautic при сохранении изменит (вырежет «/»), пропускаем:
+     * поиск по исходному адресу не нашёл бы контакт, и каждый запуск заводил бы копию.
      */
     private function pickEmail(mixed $value): ?string
     {
         foreach (preg_split('/[\s,;]+/', mb_strtolower((string) $value)) ?: [] as $email) {
-            if ('' !== $email && false !== filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if ('' !== $email && false !== filter_var($email, FILTER_VALIDATE_EMAIL)
+                && InputHelper::email($email) === $email) {
                 return $email;
             }
         }
