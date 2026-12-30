@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'Битрикс24 (CRM_HOST_TODO)',
     'description' => 'Физлица САМО-турагент → Mautic (hottour:samo:sync). Контакты и лиды Битрикс24 → Mautic; отправка email-рассылок Маркетинга Битрикс24 через очередь Mautic; отписки и ошибки адресов → стоп-лист Битрикс24.',
-    'version'     => '1.8.0',
+    'version'     => '1.9.0',
     'author'      => 'hottour.com',
     'menu'        => [
         'main' => [
@@ -58,6 +58,9 @@ return [
             ['2026-12-19', 3000],
             ['2026-12-26', 0],
         ],
+        // собственные рассылки Mautic (сегменты): писем в сутки всего и на Mail.ru, 0 — без лимита (решение владельца 31.12.2026)
+        'hottour_mautic_daily_limit'  => 300,
+        'hottour_mautic_mailru_limit' => 150, // если на «Доставке рассылок» лимит Mail.ru не задан
         // окно отправки при действующем лимите, часы по Алматы [с, до)
         'hottour_send_window'    => [9, 21],
         'hottour_max_per_minute' => 30,

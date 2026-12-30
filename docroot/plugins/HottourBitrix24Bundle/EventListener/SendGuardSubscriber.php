@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace MauticPlugin\HottourBitrix24Bundle\EventListener;
 
+use Mautic\CoreBundle\Helper\CoreParametersHelper;
 use Mautic\LeadBundle\Entity\DoNotContact as DNC;
 use Mautic\LeadBundle\Model\DoNotContact;
 use Mautic\LeadBundle\Model\LeadModel;
 use MauticPlugin\HottourBitrix24Bundle\Service\BitrixBridge;
+use MauticPlugin\HottourBitrix24Bundle\Service\MassPlan;
 use MauticPlugin\HottourBitrix24Bundle\Service\WarmupBudget;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -31,6 +33,7 @@ final class SendGuardSubscriber implements EventSubscriberInterface
         private LeadModel $leadModel,
         private DoNotContact $dnc,
         private LoggerInterface $logger,
+        private CoreParametersHelper $params,
     ) {
     }
 
@@ -46,8 +49,14 @@ final class SendGuardSubscriber implements EventSubscriberInterface
             return;
         }
         if ($event->isQueued()) {
-            if ($event->getMessage() instanceof Email) {
-                return; // план Mail.ru — только для писем моста
+            $message = $event->getMessage();
+            if ($message instanceof Email) {
+                // «Precedence: Bulk» Mautic ставит только сегментным рассылкам (EmailModel::sendEmailToLists)
+                if (0 === strcasecmp('Bulk', (string) $message->getHeaders()->get('Precedence')?->getBodyAsString())) {
+                    $this->planMass($event);
+                }
+
+                return;
             }
             // лимит Mail.ru: письмо ждёт в очереди своего места в плане (BitrixBridge::mailruSlot)
             if (BitrixBridge::$pendingDelayMs > 0) {
@@ -86,6 +95,25 @@ final class SendGuardSubscriber implements EventSubscriberInterface
                     return;
                 }
             }
+        }
+    }
+
+    /** Рассылка самого Mautic: место в плане — общий лимит в сутки и лимит Mail.ru (MassPlan). */
+    private function planMass(MessageEvent $event): void
+    {
+        $mailru = false;
+        foreach ($event->getEnvelope()->getRecipients() as $a) {
+            $mailru = $mailru || BitrixBridge::isMailru($a->getAddress());
+        }
+        $buckets = [MassPlan::file() => (int) $this->params->get('hottour_mautic_daily_limit', 300)];
+        if ($mailru) {
+            $buckets[BitrixBridge::mailruPlanFile()] = BitrixBridge::skipSettings()['mailru_limit'] ?: (int) $this->params->get('hottour_mautic_mailru_limit', 150);
+        }
+        $now    = new \DateTimeImmutable('now', new \DateTimeZone(WarmupBudget::TZ));
+        $window = array_map('intval', (array) $this->params->get('hottour_send_window', [9, 21])) + [9, 21];
+        $wait   = MassPlan::take($buckets, [$window[0], $window[1]], $now)->getTimestamp() - $now->getTimestamp();
+        if ($wait > 0) {
+            $event->addStamp(new DelayStamp($wait * 1000));
         }
     }
 
