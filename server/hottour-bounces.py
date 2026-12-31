@@ -79,7 +79,7 @@ LINE = re.compile(r'postfix/hottourmass/smtp\[\d+\]: [0-9A-F]+: to=<([^>]+)>.*? 
 HARD = re.compile(r'^5\.(1\.\d+|2\.1|4\.4)$')
 # mail.ru (5.0.0), Яндекс (5.7.1 No such user), Рамблер (Inactive) и др. шлют «ящика нет» с другими кодами
 HARD_TEXT = re.compile(
-    r'user unknown|unknown user|unknown recipient|no such user|no such recipient|does not exist|invalid mailbox|'
+    r'#5\.1\.0 address rejected|not stored this user|invalid recipient|user unknown|unknown user|unknown recipient|no such user|no such recipient|does not exist|invalid mailbox|'
     r'user is terminated|mailbox (is )?unavailable|mailbox not found|recipient not found|recipientnotfound|'
     r'account .{0,40}(inactive|disabled)|address rejected: (inactive|invalid-recipient)',
     re.I)
@@ -552,7 +552,14 @@ def main():
         return
 
     lines = []
-    if state['inode'] != st.st_ino:
+    if state['inode'] == st.st_ino and state['offset'] > st.st_size:
+        # журнал повернули копированием: копия ушла в ROTATED, сам файл обрезан, inode прежний (31.12.2026)
+        if os.path.exists(ROTATED):
+            size = os.stat(ROTATED).st_size
+            old, _ = read_from(ROTATED, state['offset'] if state['offset'] <= size else 0)
+            lines += old
+        state = {'inode': st.st_ino, 'offset': 0}
+    elif state['inode'] != st.st_ino:
         # журнал повернули: дочитать старый файл (если это он) и начать новый с нуля
         if os.path.exists(ROTATED) and os.stat(ROTATED).st_ino == state['inode']:
             old, _ = read_from(ROTATED, state['offset'])
