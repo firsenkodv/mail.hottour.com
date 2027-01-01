@@ -76,8 +76,10 @@ final class DeliveryController extends CommonController
         $mailru = is_readable($mrFile) ? json_decode((string) file_get_contents($mrFile), true) : null;
         $mailru = is_array($mailru) ? $mailru : null;
 
-        $postings = $bridge->fetchBitrixStats($repFrom, $repTo);
-        $report   = null === $postings ? null : $this->buildReport($postings, $stats['days'] ?? [], (string) $request->query->get('posting', ''), $mailru);
+        $bitrix   = $bridge->hasBitrix();
+        $postings = $bitrix ? $bridge->fetchBitrixStats($repFrom, $repTo) : null;
+        $report   = !$bitrix ? $this->buildMauticReport($repFrom, $repTo, (array) ($stats['letters'] ?? []), (string) $request->query->get('posting', ''))
+            : (null === $postings ? null : $this->buildReport($postings, $stats['days'] ?? [], (string) $request->query->get('posting', ''), $mailru));
 
         $mrDays = [];
         foreach ((array) ($mailru['days'] ?? []) as $d => $row) {
@@ -107,6 +109,7 @@ final class DeliveryController extends CommonController
                 'repFrom'   => $repFrom,
                 'repTo'     => $repTo,
                 'report'    => $report,
+                'bitrix'    => $bitrix,
                 'postingId' => (string) $request->query->get('posting', ''),
                 'days'      => $days,
                 'selected'  => $selected,
@@ -221,8 +224,84 @@ final class DeliveryController extends CommonController
                 'delivery'  => $deliv,
             ];
         }
-        $rows = array_reverse($rows); // новые сверху
-        $all  = $rows;
+        return $this->reportTotals(array_reverse($rows), $only); // новые сверху
+    }
+
+    /**
+     * Рассылки самого Mautic (Битрикса нет): адресаты, прочтения, клики, отписки — из базы Mautic;
+     * доставка — по каждому письму из журнала Postfix (метка письма tracking_hash → итог, пишет hottour-bounces.py).
+     *
+     * @param array<string, array{0: string, 1: string}> $letters
+     *
+     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>, all: list<array<string, mixed>>}
+     */
+    private function buildMauticReport(string $from, string $to, array $letters, string $only): array
+    {
+        $conn = $this->doctrine->getConnection();
+        $p    = MAUTIC_TABLE_PREFIX;
+        $tz   = new \DateTimeZone('Asia/Almaty');
+        $utc  = new \DateTimeZone('UTC');
+        $local = static fn (string $v): string => (new \DateTimeImmutable($v, $utc))->setTimezone($tz)->format('Y-m-d H:i:s');
+
+        $emails = $conn->fetchAllAssociative(
+            "SELECT s.email_id id, e.name, e.subject, MIN(s.date_sent) start, COUNT(*) c, SUM(s.is_read) rd, SUM(s.is_failed) failed
+             FROM {$p}email_stats s JOIN {$p}emails e ON e.id = s.email_id
+             GROUP BY s.email_id, e.name, e.subject HAVING start >= ? AND start < ? ORDER BY start DESC",
+            [
+                (new \DateTimeImmutable($from, $tz))->setTimezone($utc)->format('Y-m-d H:i:s'),
+                (new \DateTimeImmutable($to, $tz))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s'),
+            ]
+        );
+
+        $rows = [];
+        foreach ($emails as $e) {
+            $id = (int) $e['id'];
+            // ждут своего дня в очереди Mautic (суточный лимит)
+            $q = $conn->fetchAssociative(
+                "SELECT COUNT(*) c, MAX(available_at) until FROM {$p}messenger_messages WHERE delivered_at IS NULL AND body LIKE ?",
+                ['%emailId__;i:'.$id.';%']
+            ) ?: ['c' => 0, 'until' => null];
+
+            $d = ['sent' => 0, 'hard' => 0, 'fired' => 0, 'blocked' => 0, 'other' => 0, 'deferred' => 0];
+            foreach ($conn->iterateColumn("SELECT tracking_hash FROM {$p}email_stats WHERE email_id = ?", [$id]) as $hash) {
+                $kind = $letters[(string) $hash][0] ?? null;
+                if (null !== $kind && isset($d[$kind])) {
+                    ++$d[$kind];
+                }
+            }
+
+            $rows[] = [
+                'mailru'       => null,
+                'mailruApprox' => false,
+                'id'        => (string) $id,
+                'title'     => (string) $e['name'],
+                'subject'   => (string) $e['subject'],
+                'start'     => $local((string) $e['start']),
+                'finish'    => null,
+                'until'     => $q['until'] ? $local((string) $q['until']) : null,
+                'status'    => '',
+                'all'       => (int) $e['c'],
+                'passed'    => max(0, (int) $e['c'] - (int) $q['c'] - (int) $e['failed']),
+                'errors'    => (int) $e['failed'],
+                'waiting'   => (int) $q['c'],
+                'read'      => (int) $e['rd'],
+                'click'     => (int) $conn->fetchOne("SELECT COUNT(DISTINCT lead_id) FROM {$p}page_hits WHERE email_id = ?", [$id]),
+                'unsub'     => (int) $conn->fetchOne("SELECT COUNT(DISTINCT lead_id) FROM {$p}lead_donotcontact WHERE channel = 'email' AND channel_id = ? AND reason = ?", [$id, DoNotContact::UNSUBSCRIBED]),
+                'delivery'  => $d,
+            ];
+        }
+
+        return $this->reportTotals($rows, $only);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     *
+     * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>, all: list<array<string, mixed>>}
+     */
+    private function reportTotals(array $rows, string $only): array
+    {
+        $all = $rows;
         if ('' !== $only) {
             $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['id'] === $only));
         }
@@ -235,7 +314,7 @@ final class DeliveryController extends CommonController
             if (null !== $r['delivery']) {
                 $total['delivery'] ??= ['sent' => 0, 'hard' => 0, 'fired' => 0, 'blocked' => 0, 'other' => 0];
                 foreach ($r['delivery'] as $k => $v) {
-                    $total['delivery'][$k] += $v;
+                    $total['delivery'][$k] = ($total['delivery'][$k] ?? 0) + $v;
                 }
             }
         }

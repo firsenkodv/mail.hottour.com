@@ -49,6 +49,7 @@ import base64
 import email
 import email.header
 import email.policy
+import gzip
 import imaplib
 import socket
 import json
@@ -86,6 +87,8 @@ HARD_TEXT = re.compile(
 # отказ по репутации/политике — адрес живой, НЕ отключаем
 BLOCK_TEXT = re.compile(r'block|black ?list|rbl|spam|security reason|relay access|reputation|restricted|policy', re.I)
 ANY = re.compile(r'^(\w{3}\s+\d+ \d\d:\d\d:\d\d) \S+ postfix/hottourmass/smtp\[\d+\]: [0-9A-F]+: to=<([^>]+)>.*? dsn=(\d\.\d+\.\d+), status=(sent|bounced|deferred) \((.*)\)\s*$')
+QMGR = re.compile(r'postfix/qmgr\[\d+\]: ([0-9A-F]+): from=<hottour\+bounce_(\w+)@')
+QID = re.compile(r'postfix/hottourmass/smtp\[\d+\]: ([0-9A-F]+):')
 GROUPS = [
     ('Mail.ru', re.compile(r'^(mail|bk|inbox|list|internet)\.ru$')),
     ('Gmail', re.compile(r'^(gmail|googlemail)\.com$')),
@@ -165,7 +168,14 @@ def stats_load():
 
 def stats_add(st, lines):
     zero = lambda: {'sent': 0, 'hard': 0, 'fired': 0, 'blocked': 0, 'other': 0, 'deferred': 0}
+    qids = st.setdefault('qids', {})      # номер письма в Postfix → метка письма Mautic (email_stats.tracking_hash)
+    letters = st.setdefault('letters', {})  # метка → [последний итог, день]; точная доставка по каждой рассылке
     for line in lines:
+        q = QMGR.search(line)
+        if q:
+            qids.pop(q.group(1), None)
+            qids[q.group(1)] = q.group(2)
+            continue
         m = ANY.search(line)
         if not m:
             continue
@@ -179,6 +189,9 @@ def stats_add(st, lines):
             kind = 'fired' if is_fired(dsn, reason) else 'hard' if is_hard(dsn, reason) else ('blocked' if BLOCK_TEXT.search(reason) else 'other')
         else:
             kind = status  # sent | deferred
+        q = QID.search(line)
+        if q and q.group(1) in qids:
+            letters[qids[q.group(1)]] = [kind, day]
         d = st['days'].setdefault(day, dict(zero(), providers={}, domains={}, reasons={}))
         d[kind] = d.get(kind, 0) + 1
         hr = d.setdefault('hours', {}).setdefault(time.strftime('%H', t), zero())  # для разбивки по рассылкам
@@ -195,6 +208,9 @@ def stats_add(st, lines):
             st['recent'].append({'time': time.strftime('%Y-%m-%d %H:%M:%S', t), 'email': email.lower(),
                                  'kind': kind, 'dsn': dsn, 'reason': reason[:220]})
     st['recent'] = st['recent'][-200:]
+    st['qids'] = dict(list(qids.items())[-3000:])
+    old = time.strftime('%Y-%m-%d', time.localtime(time.time() - 120 * 86400))
+    st['letters'] = {k: v for k, v in letters.items() if v[1] >= old}
     for d in st['days'].values():  # ограничить объём файла
         if len(d['domains']) > 300:
             d['domains'] = dict(sorted(d['domains'].items(), key=lambda kv: -sum(kv[1].values()))[:300])
@@ -205,7 +221,7 @@ def stats_add(st, lines):
 def stats_save(st):
     try:
         q = os.popen('postqueue -j 2>/dev/null').read().splitlines()
-        st['postfix_queue'] = sum(1 for x in q if '"sender": "hottour@hottour.com"' in x)
+        st['postfix_queue'] = sum(1 for x in q if re.search(r'"sender": "hottour(\+bounce_\w+)?@hottour\.com"', x))
     except Exception:
         pass
     st['updated'] = time.strftime('%Y-%m-%d %H:%M:%S')
@@ -222,6 +238,9 @@ def rebuild_stats():
     """Пересобрать статистику по уже разобранной части журнала (до отметки state)."""
     state = json.load(open(STATE))
     lines = []
+    for n in range(9, 0, -1):  # старые недели, от давних к новым
+        if os.path.exists(f'{ROTATED}.{n}.gz'):
+            lines += gzip.open(f'{ROTATED}.{n}.gz', 'rb').read().decode('utf-8', 'replace').splitlines()
     if os.path.exists(ROTATED) and os.stat(ROTATED).st_ino != state['inode']:
         lines += read_from(ROTATED, 0)[0]
     with open(LOG, 'rb') as f:
@@ -243,7 +262,16 @@ def read_from(path, offset):
     with open(path, 'rb') as f:
         f.seek(offset)
         data = f.read()
-        return data.decode('utf-8', 'replace').splitlines(), f.tell()
+        data = data[:data.rfind(b'\n') + 1]  # недописанную строку — в следующий раз
+        return data.decode('utf-8', 'replace').splitlines(), offset + len(data)
+
+
+def read_after(path, tail):
+    """Строки файла после строки tail; None — такой строки нет."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    i = data.rfind(tail.encode('utf-8') + b'\n') if tail else -1
+    return None if i < 0 else data[i:].decode('utf-8', 'replace').splitlines()[1:]
 
 
 def post(key, email, comment, kind='bounce'):
@@ -555,10 +583,13 @@ def main():
     if state['inode'] == st.st_ino and state['offset'] > st.st_size:
         # журнал повернули копированием: копия ушла в ROTATED, сам файл обрезан, inode прежний (31.12.2026)
         if os.path.exists(ROTATED):
-            size = os.stat(ROTATED).st_size
-            old, _ = read_from(ROTATED, state['offset'] if state['offset'] <= size else 0)
-            lines += old
-        state = {'inode': st.st_ino, 'offset': 0}
+            # журнал ДОПИСАН к ROTATED, смещение там другое: ищем последнюю разобранную строку (01.01.2027 —
+            # по смещению часть строк прочлась дважды и доставка за 31.12 удвоилась)
+            old = read_after(ROTATED, state.get('tail', ''))
+            if old is None:
+                log('rotate: последняя разобранная строка не найдена — проверьте --rebuild-stats')
+            lines += old or []
+        state = {'inode': st.st_ino, 'offset': 0, 'tail': state.get('tail', '')}
     elif state['inode'] != st.st_ino:
         # журнал повернули: дочитать старый файл (если это он) и начать новый с нуля
         if os.path.exists(ROTATED) and os.stat(ROTATED).st_ino == state['inode']:
@@ -607,7 +638,8 @@ def main():
     except Exception as e:  # статистика не должна мешать отключению адресов
         log(f'stats ERROR: {e}')
 
-    json.dump({'inode': st.st_ino, 'offset': offset}, open(STATE, 'w'))
+    tail = new[-1] if new else state.get('tail', '')
+    json.dump({'inode': st.st_ino, 'offset': offset, 'tail': tail}, open(STATE, 'w'))
 
     try:
         purge_postfix_dnc()
@@ -902,8 +934,11 @@ def fetch_mailru(force=False):
             old = {}
     if not force and time.time() - float(old.get('_at', 0)) < 3600:
         return None
-    out = {'_at': time.time(), 'updated': time.strftime('%Y-%m-%d %H:%M:%S'), 'days': {}, 'postings': old.get('postings', {}), 'error': None}
+    out = {'_at': time.time(), 'updated': time.strftime('%Y-%m-%d %H:%M:%S'), 'days': {}, 'postings': old.get('postings', {}), 'error': None,
+           'connected': os.path.exists(MAILRU_TOKENS)}
     try:
+        if not out['connected']:  # домен ещё не подключён к Постмастеру — это не сбой
+            raise FileNotFoundError
         frm = time.strftime('%Y-%m-%d', time.localtime(time.time() - 60 * 86400))
         to = time.strftime('%Y-%m-%d')
         for dom in mailru_get('stat-list-detailed', {'domain': MAILRU_DOMAIN, 'date_from': frm, 'date_to': to}):
@@ -923,6 +958,8 @@ def fetch_mailru(force=False):
                         tot[k] += v
             if tot['messages_sent']:
                 out['postings'][str(pid)] = tot
+    except FileNotFoundError:
+        out['days'] = old.get('days', {})
     except Exception as e:
         out['error'] = str(e)[:300]
         out['days'] = out['days'] or old.get('days', {})

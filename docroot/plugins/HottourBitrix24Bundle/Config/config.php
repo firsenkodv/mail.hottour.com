@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'Битрикс24 (CRM_HOST_TODO)',
     'description' => 'Физлица САМО-турагент → Mautic (hottour:samo:sync). Контакты и лиды Битрикс24 → Mautic; отправка email-рассылок Маркетинга Битрикс24 через очередь Mautic; отписки и ошибки адресов → стоп-лист Битрикс24.',
-    'version'     => '1.9.1',
+    'version'     => '1.10.0',
     'author'      => 'hottour.com',
     'menu'        => [
         'main' => [

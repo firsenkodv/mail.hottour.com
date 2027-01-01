@@ -177,6 +177,12 @@ final class BitrixBridge
         return $ok;
     }
 
+    /** Подключён ли Битрикс24 (у hottour его нет — база из САМО). */
+    public function hasBitrix(): bool
+    {
+        return '' !== (string) $this->params->get('hottour_b24_bitrix_url', '');
+    }
+
     /**
      * Выпуски email-рассылок Маркетинга Битрикс24 за период (прочтения, клики, отписки).
      *

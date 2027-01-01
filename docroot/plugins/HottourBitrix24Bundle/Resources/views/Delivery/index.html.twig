@@ -45,7 +45,7 @@
         <div class="row">
           {% for card in [
             {title: 'Рассылок', value: report.rows|length, hint: repFrom|date('d.m.Y') ~ ' — ' ~ repTo|date('d.m.Y')},
-            {title: 'Адресатов', value: t.all, hint: 'отправлено Битриксом: ' ~ t.passed|number_format(0, ',', ' ')},
+            {title: 'Адресатов', value: t.all, hint: (bitrix ? 'отправлено Битриксом: ' : 'уже отправлено: ') ~ t.passed|number_format(0, ',', ' ')},
             {title: 'Доставлено', value: t.delivery ? t.delivery.sent : '—', hint: t.delivery ? 'через наш сервер (Postfix)' : 'нет данных о доставке'},
             {title: 'Прочитали', value: t.read, hint: h.pct(t.read, tBase) ~ ' от доставленных'},
             {title: 'Перешли по ссылке', value: t.click, hint: h.pct(t.click, tBase) ~ ' от доставленных, ' ~ h.pct(t.click, t.read) ~ ' от прочитавших'},
@@ -74,7 +74,7 @@
           {% for r in report.rows %}
             {% set base = r.delivery ? r.delivery.sent : r.passed %}
             <tr>
-              <td style="min-width:200px">{{ r.title }}{% if r.waiting > 0 %} <span class="label label-info">идёт: ещё {{ r.waiting }}</span>{% endif %}{% if r.subject and r.subject != r.title %}<br><small class="text-muted">{{ r.subject }}</small>{% endif %}</td>
+              <td style="min-width:200px">{% if bitrix %}{{ r.title }}{% else %}<a href="{{ path('mautic_email_action', {objectAction: 'view', objectId: r.id}) }}" data-toggle="ajax">{{ r.title }}</a>{% endif %}{% if r.waiting > 0 %} <span class="label label-info">идёт: ещё {{ r.waiting }}{% if r.until|default(null) %}, до {{ r.until|date('d.m.Y') }}{% endif %}</span>{% endif %}{% if r.subject and r.subject != r.title %}<br><small class="text-muted">{{ r.subject }}</small>{% endif %}</td>
               <td style="white-space:nowrap">{{ r.start|date('d.m.Y H:i') }}</td>
               <td class="text-right">{{ r.all|number_format(0, ',', ' ') }}</td>
               <td class="text-right">{{ r.passed|number_format(0, ',', ' ') }}</td>
@@ -102,7 +102,7 @@
           </tbody>
         </table>
         </div>
-        <small class="text-muted">Прочтения, клики, отписки — из Битрикс24 (прочтение видно, только если почтовая программа загрузила картинки, поэтому реальных прочтений больше). Доставка — журнал нашего почтового сервера, по времени отправки выпуска.</small>
+        <small class="text-muted">Прочтения, клики, отписки — из {{ bitrix ? 'Битрикс24' : 'Mautic' }} (прочтение видно, только если почтовая программа загрузила картинки, поэтому реальных прочтений больше). Доставка — журнал нашего почтового сервера{{ bitrix ? ', по времени отправки выпуска' : ', по каждому письму; обновляется каждые 5 минут' }}.</small>
       {% endif %}
     </div>
   </div>
@@ -154,6 +154,8 @@
     <div class="panel-body">
       {% if mailru is null %}
         <div class="text-muted">Данных ещё нет — сервер загружает статистику Mail.ru раз в час.</div>
+      {% elseif mailru.connected is defined and not mailru.connected %}
+        <div class="text-muted">Не подключён. Здесь появятся спам и жалобы по данным Mail.ru, когда домен hottour.com будет подтверждён на postmaster.mail.ru и серверу выдан доступ. На отправку писем это не влияет.</div>
       {% else %}
         {% if mailru.error %}<div class="alert alert-warning">Последняя загрузка не удалась: {{ mailru.error }}. Показаны прошлые данные.</div>{% endif %}
         {% set m = mailruTotal %}
@@ -217,7 +219,7 @@
   <div class="row">
     {% for card in [
       {title: 'Доставлено', value: view.sent, hint: h.pct(view.sent, final) ~ ' от завершённых', cls: 'text-success'},
-      {title: 'Адреса не существует', value: view.hard, hint: 'отключены в Mautic и Битриксе', cls: 'text-danger'},
+      {title: 'Адреса не существует', value: view.hard, hint: bitrix ? 'отключены в Mautic и Битриксе' : 'отключены в Mautic', cls: 'text-danger'},
       {title: 'Уволен (Microsoft 365)', value: view.fired|default(0), hint: 'корп. почта: сотрудника нет; поле «Уволен»', cls: 'text-danger'},
       {title: 'Заблокировано получателем', value: view.blocked, hint: 'репутация / фильтр, адрес живой', cls: 'text-warning'},
       {title: 'Другие отказы', value: view.other, hint: 'окончательные, без отключения', cls: ''},
@@ -241,7 +243,7 @@
     очередь Mautic — {{ mQueue|number_format(0, ',', ' ') }} писем,
     очередь Postfix — {{ pfQueue is null ? '—' : pfQueue|number_format(0, ',', ' ') }} писем (ждут отправки или повтора).
     &nbsp; <strong>Запрет отправки в Mautic:</strong> ошибка адреса — {{ dncBounce|number_format(0, ',', ' ') }}, отписка — {{ dncUnsub|number_format(0, ',', ' ') }}.
-    <br><small class="text-muted">Прочтения, клики и отписки по письму — в Битрикс24: Маркетинг → Рассылки → письмо → Статистика. «Отправлено» в Битриксе значит «передано в Mautic», доставку показывает эта страница.</small>
+    <br><small class="text-muted">{% if bitrix %}Прочтения, клики и отписки по письму — в Битрикс24: Маркетинг → Рассылки → письмо → Статистика. «Отправлено» в Битриксе значит «передано в Mautic», доставку показывает эта страница.{% else %}Подробно по письму: Каналы → Письма → нужное письмо. «Отправлено» там и на дашборде значит «поставлено в очередь», сколько ушло и дошло — показывает эта страница.{% endif %}</small>
   </div></div>
 
   <div class="row">
