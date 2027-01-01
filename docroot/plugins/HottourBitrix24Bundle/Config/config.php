@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'name'        => 'Битрикс24 (CRM_HOST_TODO)',
     'description' => 'Физлица САМО-турагент → Mautic (hottour:samo:sync). Контакты и лиды Битрикс24 → Mautic; отправка email-рассылок Маркетинга Битрикс24 через очередь Mautic; отписки и ошибки адресов → стоп-лист Битрикс24.',
-    'version'     => '1.10.0',
+    'version'     => '1.10.1',
     'author'      => 'hottour.com',
     'menu'        => [
         'main' => [
@@ -50,7 +50,7 @@ return [
     'parameters' => [
         // общий ключ моста Битрикс ↔ Mautic (значение — в config/local.php, не в git)
         'hottour_b24_secret'     => '',
-        'hottour_b24_bitrix_url' => 'https://CRM_HOST_TODO/local/tools/hottour_mautic.php',
+        'hottour_b24_bitrix_url' => '',
         // прогрев IP: [дата начала, писем в сутки], 0 — без ограничения. График как у mail.hseipaa.kz
         // (2000 → 3000 → без лимита по неделям); даты сдвинуть на день первой рассылки (ТЗ §6.7)
         'hottour_warmup'         => [

@@ -38,6 +38,9 @@ final class SyncStoplistCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if (!$this->bridge->hasBitrix()) {
+            return Command::SUCCESS; // Битрикса нет (база из САМО) — сверять не с чем
+        }
         $emails = $this->bridge->fetchBitrixBlacklist();
         if (null === $emails) {
             $output->writeln('Битрикс не отдал стоп-лист');
