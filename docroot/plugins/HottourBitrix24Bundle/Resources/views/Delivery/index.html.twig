@@ -108,6 +108,35 @@
   </div>
 
 
+  {# ===== Кто отписался ===== #}
+  <div class="panel panel-default" id="unsubscribed">
+    <div class="panel-heading"><h3 class="panel-title">Кто отписался{% if dncUnsub %} ({{ dncUnsub|number_format(0, ',', ' ') }}){% endif %}</h3></div>
+    <div class="panel-body">
+      {% if unsubs is empty %}
+        <div class="text-muted">Никто не отписался.</div>
+      {% else %}
+        <div style="overflow-x:auto;max-height:520px;overflow-y:auto">
+        <table class="table table-condensed table-striped mb-0">
+          <thead><tr><th>Адрес</th><th>Имя</th><th>Компания</th><th>Когда</th><th>Откуда</th></tr></thead>
+          <tbody>
+          {% for u in unsubs %}
+            <tr>
+              <td style="white-space:nowrap"><a href="{{ path('mautic_contact_action', {objectAction: 'view', objectId: u.id}) }}" data-toggle="ajax">{{ u.email ?: '#' ~ u.id }}</a></td>
+              <td>{{ (u.lastname ~ ' ' ~ u.firstname)|trim ?: '—' }}</td>
+              <td>{{ u.company ?: '—' }}</td>
+              <td style="white-space:nowrap">{{ u.when }}</td>
+              <td>{% if u.spam %}<span class="label label-danger">«Это спам»</span> {% endif %}{{ u.mailing ?: (u.comments ?: '—') }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        {% if dncUnsub > unsubs|length %}<small class="text-muted">Показаны последние {{ unsubs|length }} из {{ dncUnsub }}.</small><br>{% endif %}
+        <small class="text-muted">Все отписки за всё время, период сверху на список не влияет. Этим адресам Mautic больше не пишет.</small>
+      {% endif %}
+    </div>
+  </div>
+
   {# ===== Не отправлять на почтовые службы (как на mail.generalre.kz) ===== #}
   {% set skipOn = skip.mailru or skip.gmail or skip.extra|length %}
   <div class="panel {{ skipOn ? 'panel-warning' : 'panel-default' }}" id="skip-domains">

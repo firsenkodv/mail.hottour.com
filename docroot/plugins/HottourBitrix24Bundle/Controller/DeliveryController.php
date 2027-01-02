@@ -123,6 +123,7 @@ final class DeliveryController extends CommonController
                 'mQueue'    => $queue,
                 'dncBounce' => $dnc[DoNotContact::BOUNCED] ?? 0,
                 'dncUnsub'  => $dnc[DoNotContact::UNSUBSCRIBED] ?? 0,
+                'unsubs'    => $this->unsubscribed(),
             ],
             'contentTemplate' => '@HottourBitrix24/Delivery/index.html.twig',
             'passthroughVars' => [
@@ -131,6 +132,31 @@ final class DeliveryController extends CommonController
                 'route'         => $this->generateUrl('hottour_delivery', 'all' === $selected || '' === $selected ? [] : ['day' => $selected]),
             ],
         ]);
+    }
+
+    /**
+     * Кто отписался (последние 500): контакт, время по Алматы и откуда — письмо Mautic, жалоба «Это спам» или САМО-турагент.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function unsubscribed(): array
+    {
+        $p     = MAUTIC_TABLE_PREFIX;
+        $local = new \DateTimeZone('Asia/Almaty');
+        $utc   = new \DateTimeZone('UTC');
+        $rows  = $this->doctrine->getConnection()->fetchAllAssociative(
+            "SELECT l.id, l.email, l.firstname, l.lastname, l.company, d.date_added, d.comments, e.name mailing
+             FROM {$p}lead_donotcontact d JOIN {$p}leads l ON l.id = d.lead_id LEFT JOIN {$p}emails e ON e.id = d.channel_id
+             WHERE d.channel = 'email' AND d.reason = ? ORDER BY d.date_added DESC, d.id DESC LIMIT 500",
+            [DoNotContact::UNSUBSCRIBED]
+        );
+        foreach ($rows as &$r) {
+            $r['when'] = (new \DateTimeImmutable((string) $r['date_added'], $utc))->setTimezone($local)->format('d.m.Y H:i');
+            $r['spam'] = 1 === preg_match('/spam|спам/iu', (string) $r['comments']);
+        }
+        unset($r);
+
+        return $rows;
     }
 
     /**
